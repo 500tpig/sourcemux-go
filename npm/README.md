@@ -1,7 +1,7 @@
 # SourceMux npm wrapper
 
 This directory contains the npm wrapper source for the SourceMux Go CLI. The
-root package `sourcemux` and the platform packages are published for `0.4.0`.
+root package `sourcemux` and the platform packages are published for `0.4.1`.
 
 The MVP uses a root package plus platform-specific optional dependencies:
 
@@ -62,14 +62,14 @@ Repeat registry checks immediately before publishing future versions.
 
 ### Latest release verification
 
-Release checks completed on `2026-11-18` for `0.4.0`:
+Release checks completed on `2026-12-15` for `0.4.1`:
 
-* The root package and all five platform packages returned `latest: 0.4.0`,
+* The root package and all five platform packages returned `latest: 0.4.1`,
   with matching versions, platform metadata, and optional dependencies.
 * An isolated global install of `sourcemux@latest` on macOS arm64 returned
-  version `0.4.0` and release commit `bda2780fe21dbd6f587de3e8693d376b2aad23d6`.
+  version `0.4.1` and release commit `c3c2aecb72f5c810f46510516c9319b25a5ac7cf`.
   Generated skill bootstrap, status, update, and uninstall checks passed.
-* The published macOS arm64 and x64 npm binaries matched the corresponding
+* All five published npm binaries matched the corresponding
   GitHub Release binaries. All five release archive SHA256 checks passed;
   Homebrew and Scoop manifest versions and hashes matched the release.
 
@@ -111,8 +111,8 @@ The GitHub release workflow does this from the versioned GoReleaser archives,
 not from locally built binaries:
 
 ```bash
-node npm/scripts/set-package-version.js --version 0.4.0
-node npm/scripts/stage-release-binaries.js --version 0.4.0 --assets-dir /path/to/github-release-assets
+node npm/scripts/set-package-version.js --version 0.4.1
+node npm/scripts/stage-release-binaries.js --version 0.4.1 --assets-dir /path/to/github-release-assets
 node npm/scripts/verify-pack-dry-run.js --require-staged-binaries
 ```
 

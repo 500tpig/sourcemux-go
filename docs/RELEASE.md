@@ -8,12 +8,12 @@ changing npm package manifests, platform mappings, release scripts, or the
 
 ## Current public channel state
 
-The current verified public baseline is `v0.4.0` (checked 2026-11-18):
+The current verified public baseline is `v0.4.1` (checked 2026-12-15):
 
-* GitHub Release: `https://github.com/500tpig/sourcemux-go/releases/tag/v0.4.0`
-* Homebrew cask: `500tpig/homebrew-tap`, `Casks/sourcemux.rb`, version `0.4.0`
-* Scoop manifest: `500tpig/scoop-bucket`, `sourcemux.json`, version `0.4.0`
-* npm: `sourcemux`, version `0.4.0`
+* GitHub Release: `https://github.com/500tpig/sourcemux-go/releases/tag/v0.4.1`
+* Homebrew cask: `500tpig/homebrew-tap`, `Casks/sourcemux.rb`, version `0.4.1`
+* Scoop manifest: `500tpig/scoop-bucket`, `sourcemux.json`, version `0.4.1`
+* npm: `sourcemux`, version `0.4.1`
 
 For future releases, do not update public docs to claim Homebrew, Scoop, or npm
 availability until the corresponding GitHub Release assets, raw tap cask, raw
@@ -95,8 +95,8 @@ Releases plus the raw tap/bucket files instead.
 ### Tag and publish
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.4.1
+git push origin v0.4.1
 ```
 
 The release workflow runs tests, vet, build, then `goreleaser release --clean`.
