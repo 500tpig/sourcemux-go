@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 const (
@@ -209,8 +210,11 @@ func (c *GrokClient) searchViaChatCompletions(ctx context.Context, query string)
 type responsesAPIResponse struct {
 	// Output is an ordered list of response items (messages, tool calls, reasoning).
 	Output []struct {
-		Type    string `json:"type"`
-		Role    string `json:"role"`
+		Type   string `json:"type"`
+		Role   string `json:"role"`
+		Action struct {
+			Sources []SearchSource `json:"sources"`
+		} `json:"action"`
 		Content []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
@@ -244,6 +248,11 @@ func (c *GrokClient) searchViaResponses(ctx context.Context, query string) (*Sea
 			return nil, fmt.Errorf("normalize response tools: %w", err)
 		}
 		body["tools"] = responseToolPayload(EffectiveResponseTools(tools))
+	} else if c.Model == "grok-chat-fast" {
+		// Grok Web rejects explicit X tools and chooses searches from the prompt.
+		body["input"] = "Current UTC time: " + time.Now().UTC().Format(time.RFC3339) +
+			". Search live sources for the request below. For X/Twitter requests, search X directly and cite original post URLs and timestamps. Cite only sources you retrieved. If search fails, say so. Answer in the user's language.\n\n" + query
+		body["stream"] = false
 	}
 
 	jsonBody, err := json.Marshal(body)
@@ -336,12 +345,16 @@ func responseToolPayload(tools []string) []map[string]any {
 // citations in this priority order:
 //  1. annotations on output_text content blocks
 //  2. top-level citations[]
-//  3. http(s) URLs scraped from the combined text (regex fallback)
+//  3. search tool action.sources
+//  4. http(s) URLs scraped from the combined text (regex fallback)
 func extractResponsesAPIResult(raw *responsesAPIResponse) (string, sourceEvidence) {
 	var textParts []string
-	var annotationSources []SearchSource
+	var annotationSources, toolSources []SearchSource
 
 	for _, item := range raw.Output {
+		if item.Type == "x_search_call" || item.Type == "web_search_call" {
+			toolSources = append(toolSources, item.Action.Sources...)
+		}
 		if item.Type != "message" {
 			continue
 		}
@@ -372,6 +385,11 @@ func extractResponsesAPIResult(raw *responsesAPIResponse) (string, sourceEvidenc
 	}
 	if len(raw.Citations) > 0 {
 		if evidence := structuredSourceEvidence(searchSourcesFromURLs(raw.Citations), SourceOriginCitations); len(evidence.URLs) > 0 {
+			return content, evidence
+		}
+	}
+	if len(toolSources) > 0 {
+		if evidence := structuredSourceEvidence(toolSources, SourceOriginSearchSources); len(evidence.URLs) > 0 {
 			return content, evidence
 		}
 	}

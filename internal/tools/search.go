@@ -151,7 +151,11 @@ func RegisterSearchWithClients(s *mcpserver.MCPServer, clients WebSearchClients)
 
 		res, err := RunWebSearchWithOptions(ctx, callClients, opts)
 		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+			out := mcp.NewToolResultError(err.Error())
+			if includeTrace && res != nil {
+				out.Meta = map[string]any{"route_trace": res.RouteTrace}
+			}
+			return out, nil
 		}
 		out := mcp.NewToolResultText(FormatWebSearchResult(res))
 		if includeTrace {

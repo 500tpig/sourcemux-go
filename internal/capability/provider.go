@@ -58,10 +58,14 @@ type AttemptCounter interface {
 // AttemptDetail is optional provider-level trace data for folded attempts such
 // as trying several API keys inside one router provider attempt.
 type AttemptDetail struct {
-	Name      string `json:"name,omitempty"`
-	Status    string `json:"status"`
-	LatencyMS int64  `json:"latency_ms,omitempty"`
-	Error     string `json:"error,omitempty"`
+	Name              string `json:"name,omitempty"`
+	Status            string `json:"status"`
+	LatencyMS         int64  `json:"latency_ms,omitempty"`
+	Attempt           int    `json:"attempt,omitempty"`
+	HTTPStatus        int    `json:"http_status,omitempty"`
+	RemainingBudgetMS *int64 `json:"remaining_budget_ms,omitempty"`
+	RetryReason       string `json:"retry_reason,omitempty"`
+	Error             string `json:"error,omitempty"`
 }
 
 // AttemptDetailer lets pool-style providers explain folded sub-attempts.

@@ -131,6 +131,11 @@ func (p *GrokPool) SearchWithModel(ctx context.Context, query, model string) (*P
 // SearchWithModelAndProfile is like SearchWithModel, but only tries endpoints
 // assigned to profile. Empty profile means the default profile.
 func (p *GrokPool) SearchWithModelAndProfile(ctx context.Context, query, model, profile string) (*PoolSearchResult, error) {
+	return p.SearchWithTrace(ctx, query, model, profile, nil)
+}
+
+// SearchWithTrace observes HTTP attempts for this call without modifying shared clients.
+func (p *GrokPool) SearchWithTrace(ctx context.Context, query, model, profile string, observe func(string, HTTPAttempt)) (*PoolSearchResult, error) {
 	if p == nil || len(p.clients) == 0 {
 		return nil, errors.New("grok pool is empty: no endpoints configured")
 	}
@@ -145,17 +150,19 @@ func (p *GrokPool) SearchWithModelAndProfile(ctx context.Context, query, model, 
 		defer cancel()
 	}
 	var errs []string
-	for _, c := range clients {
+	for i, c := range clients {
 		// Stop early if the overall budget (or caller's ctx) is exhausted.
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, fmt.Sprintf("(deadline reached: %v)", err))
 			break
 		}
-		active := c
+		active := *c
+		active.RetryConfig.hasNextEndpoint = i+1 < len(clients)
 		if model != "" {
-			cloned := *c
-			cloned.Model = model
-			active = &cloned
+			active.Model = model
+		}
+		if observe != nil {
+			active.RetryConfig.observe = func(a HTTPAttempt) { observe(c.Name, a) }
 		}
 		res, err := active.Search(ctx, query)
 		if err != nil {

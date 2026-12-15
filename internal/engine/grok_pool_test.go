@@ -368,3 +368,28 @@ func TestPool_OverallTimeoutZeroDisabled(t *testing.T) {
 		t.Errorf("Content = %q", res.Content)
 	}
 }
+
+func TestPoolSlowRetryLeavesBudgetForNextEndpoint(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			time.Sleep(250 * time.Millisecond)
+			w.WriteHeader(524)
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+		w.WriteHeader(524)
+	}))
+	defer srv.Close()
+	first := NewGrokClient(srv.URL, "k", "m")
+	first.Name = "slow"
+	first.RetryConfig.BaseDelay = 0
+	next := newPoolMock(t, 200, `{"choices":[{"message":{"content":"ok"}}]}`)
+	next.Name = "next"
+	pool := &GrokPool{clients: []*GrokClient{first, next}, OverallTimeout: 360 * time.Millisecond}
+	var attempts []HTTPAttempt
+	result, err := pool.SearchWithTrace(context.Background(), "q", "", "", func(_ string, a HTTPAttempt) { attempts = append(attempts, a) })
+	if err != nil || result.EndpointName != "next" || calls.Load() != 1 || len(attempts) != 2 || attempts[0].StatusCode != 524 || attempts[0].RetryReason != "" || attempts[1].StatusCode != 200 {
+		t.Fatalf("calls=%d attempts=%+v err=%v", calls.Load(), attempts, err)
+	}
+}

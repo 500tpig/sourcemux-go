@@ -12,6 +12,15 @@ import (
 	"time"
 )
 
+// HTTPAttempt measures client.Do through response headers, before backoff.
+// Never include request data, raw transport errors, or response bodies.
+type HTTPAttempt struct {
+	Number, StatusCode  int
+	LatencyMS           int64
+	RemainingBudgetMS   *int64
+	Status, RetryReason string
+}
+
 // RetryConfig configures httpDoWithRetry. Use DefaultRetryConfig() for sane
 // defaults; tests can override Jitter/BaseDelay (and the unexported sleep/now
 // hooks) for determinism.
@@ -28,6 +37,9 @@ type RetryConfig struct {
 	// in [0.5, 1.0). Disabled in tests for determinism. Has no effect when a
 	// Retry-After header drives the wait.
 	Jitter bool
+
+	hasNextEndpoint bool
+	observe         func(HTTPAttempt)
 
 	// now is a clock injection point for parsing HTTP-date Retry-After values.
 	// Nil falls back to time.Now.
@@ -110,33 +122,35 @@ func httpDoWithRetry(ctx context.Context, client *http.Client, reqFactory func()
 			return nil, fmt.Errorf("build request: %w", err)
 		}
 
+		started := time.Now()
 		resp, err := client.Do(req)
+		retry := attempt+1 < cfg.MaxAttempts && (err != nil || shouldRetryStatus(resp.StatusCode))
+		var wait time.Duration
+		if retry && ctx.Err() == nil {
+			var retryAfter time.Duration
+			if err == nil {
+				retryAfter, _ = parseRetryAfter(resp.Header.Get("Retry-After"), nowFn())
+			}
+			wait = backoffDelay(cfg, attempt, retryAfter)
+			// Leave the next endpoint a chance when another attempt at the
+			// observed latency plus backoff would exhaust the shared deadline.
+			if deadline, ok := ctx.Deadline(); ok && cfg.hasNextEndpoint && time.Until(deadline) <= time.Since(started)+wait {
+				retry = false
+			}
+		}
+		cfg.recordAttempt(ctx, attempt+1, started, resp, err, retry)
+		if err != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if !retry {
+			return resp, err
+		}
 		if err != nil {
-			// Context cancellation surfaces as a Do error; don't retry it.
-			if ctxErr := ctx.Err(); ctxErr != nil {
-				return nil, ctxErr
-			}
 			lastErr = err
-			if attempt == cfg.MaxAttempts-1 {
-				return nil, err
-			}
-			wait := backoffDelay(cfg, attempt, 0)
-			if waitErr := sleepFn(ctx, wait); waitErr != nil {
-				return nil, waitErr
-			}
-			continue
+		} else {
+			drainAndClose(resp)
+			lastErr = fmt.Errorf("http %d", resp.StatusCode)
 		}
-
-		if !shouldRetryStatus(resp.StatusCode) || attempt == cfg.MaxAttempts-1 {
-			return resp, nil
-		}
-
-		retryAfter, _ := parseRetryAfter(resp.Header.Get("Retry-After"), nowFn())
-		// Drain & close so the underlying connection can be reused.
-		drainAndClose(resp)
-		lastErr = fmt.Errorf("http %d", resp.StatusCode)
-
-		wait := backoffDelay(cfg, attempt, retryAfter)
 		if waitErr := sleepFn(ctx, wait); waitErr != nil {
 			return nil, waitErr
 		}
@@ -146,6 +160,37 @@ func httpDoWithRetry(ctx context.Context, client *http.Client, reqFactory func()
 		lastErr = fmt.Errorf("exhausted %d attempts", cfg.MaxAttempts)
 	}
 	return nil, lastErr
+}
+
+func (cfg RetryConfig) recordAttempt(ctx context.Context, number int, started time.Time, resp *http.Response, err error, retry bool) {
+	if cfg.observe == nil {
+		return
+	}
+	a := HTTPAttempt{Number: number, LatencyMS: time.Since(started).Milliseconds(), Status: "ok"}
+	if deadline, ok := ctx.Deadline(); ok {
+		ms := max(int64(0), time.Until(deadline).Milliseconds())
+		a.RemainingBudgetMS = &ms
+	}
+	switch {
+	case err != nil && ctx.Err() == context.DeadlineExceeded:
+		a.Status = "deadline_exceeded"
+	case err != nil && ctx.Err() == context.Canceled:
+		a.Status = "canceled"
+	case err != nil:
+		a.Status = "network_error"
+		if retry {
+			a.RetryReason = a.Status
+		}
+	default:
+		a.StatusCode = resp.StatusCode
+		if resp.StatusCode >= 400 {
+			a.Status = "http_error"
+		}
+		if retry {
+			a.RetryReason = "http_status"
+		}
+	}
+	cfg.observe(a)
 }
 
 // shouldRetryStatus returns true for status codes that warrant another attempt:

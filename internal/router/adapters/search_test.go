@@ -380,3 +380,35 @@ func TestGrokSearchProvider_SkipAnswerCheckOptionSkipsJEV(t *testing.T) {
 		t.Fatalf("expected skip_answer_check to bypass JEV: calls=%d check=%+v", jevCalls.Load(), provider.LastAnswerCheck())
 	}
 }
+
+func TestGrokTraceRetryExhaustsPoolDeadline(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		if calls.Add(1) == 1 {
+			http.Error(w, "private error body", 524)
+			return
+		}
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	pool := engine.NewGrokPool([]engine.GrokEndpoint{{Name: "primary", BaseURL: srv.URL, APIKey: "private-key", Model: "test"}})
+	pool.OverallTimeout = time.Second
+	pool.Clients()[0].RetryConfig.BaseDelay = time.Millisecond
+	_, trace := router.New(NewGrokSearch(pool)).Run(context.Background(), capability.MainSearch, capability.Request{Query: "private-query"})
+	d := trace.Decisions[0]
+	if calls.Load() != 2 || len(d.SubAttemptDetails) != 2 || d.SubAttempts != 2 {
+		t.Fatalf("calls=%d trace=%+v", calls.Load(), d)
+	}
+	first, last := d.SubAttemptDetails[0], d.SubAttemptDetails[1]
+	if first.Name != "primary" || first.Attempt != 1 || first.HTTPStatus != 524 || first.RetryReason != "http_status" || first.RemainingBudgetMS == nil || *first.RemainingBudgetMS <= 0 {
+		t.Fatalf("first=%+v", first)
+	}
+	if last.Attempt != 2 || last.Status != "deadline_exceeded" || last.RetryReason != "" || last.RemainingBudgetMS == nil || *last.RemainingBudgetMS != 0 {
+		t.Fatalf("last=%+v", last)
+	}
+	raw, _ := json.Marshal(d.SubAttemptDetails)
+	if strings.Contains(string(raw), "private") || strings.Contains(string(raw), srv.URL) {
+		t.Fatalf("sensitive attempt data: %s", raw)
+	}
+}

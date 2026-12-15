@@ -52,6 +52,7 @@ type GrokSearchProvider struct {
 	JEV             AnswerChecker
 	AnswerCheck     bool
 	lastAnswerCheck *SearchAnswerCheck
+	lastAttempts    []capability.AttemptDetail
 }
 
 func NewGrokSearch(pool *engine.GrokPool) *GrokSearchProvider {
@@ -88,7 +89,11 @@ func (p *GrokSearchProvider) AttemptCount() int {
 	if p == nil || p.Pool == nil {
 		return 0
 	}
-	return p.Pool.Len()
+	return len(p.lastAttempts)
+}
+
+func (p *GrokSearchProvider) AttemptDetails() []capability.AttemptDetail {
+	return p.lastAttempts
 }
 
 func (p *GrokSearchProvider) Try(ctx context.Context, req capability.Request) (capability.Result, error) {
@@ -96,7 +101,13 @@ func (p *GrokSearchProvider) Try(ctx context.Context, req capability.Request) (c
 		return capability.Result{}, fmt.Errorf("grok pool is empty: no endpoints configured")
 	}
 	p.lastAnswerCheck = nil
-	res, err := p.Pool.SearchWithModelAndProfile(ctx, req.Query, stringOption(req, "model"), stringOption(req, "profile"))
+	p.lastAttempts = nil
+	res, err := p.Pool.SearchWithTrace(ctx, req.Query, stringOption(req, "model"), stringOption(req, "profile"), func(name string, a engine.HTTPAttempt) {
+		p.lastAttempts = append(p.lastAttempts, capability.AttemptDetail{
+			Name: name, Attempt: a.Number, Status: a.Status, LatencyMS: a.LatencyMS,
+			HTTPStatus: a.StatusCode, RemainingBudgetMS: a.RemainingBudgetMS, RetryReason: a.RetryReason,
+		})
+	})
 	if err != nil {
 		return capability.Result{}, err
 	}

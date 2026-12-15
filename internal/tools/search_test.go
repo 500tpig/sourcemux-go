@@ -308,3 +308,18 @@ func TestRunWebSearchPreservesPreCanceledAndTimedOutReasonWithoutCallingProvider
 		t.Fatalf("expected 0 provider calls, got grok=%d tavily=%d", grokCalls.Load(), tavilyCalls.Load())
 	}
 }
+
+func TestWebSearchErrorTraceOptIn(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusBadRequest) }))
+	defer srv.Close()
+	pool := engine.NewGrokPool([]engine.GrokEndpoint{{Name: "primary", BaseURL: srv.URL, APIKey: "test", Model: "test"}})
+	s := mcpserver.NewMCPServer("test", "1")
+	RegisterSearchWithClients(s, WebSearchClients{Pool: pool, SearchPolicy: config.DefaultSearchPolicy()})
+	for _, include := range []string{"false", "true"} {
+		req := json.RawMessage(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"web_search","arguments":{"query":"q","include_trace":` + include + `}}}`)
+		raw, err := json.Marshal(s.HandleMessage(context.Background(), req))
+		if err != nil || !strings.Contains(string(raw), `"isError":true`) || strings.Contains(string(raw), `"http_status":400`) != (include == "true") {
+			t.Fatalf("include=%s response=%s err=%v", include, raw, err)
+		}
+	}
+}

@@ -724,3 +724,31 @@ func TestSearch_PreservesSourceTitlesWithoutChangingJSON(t *testing.T) {
 		t.Fatalf("Responses Sources = %+v, want %+v", respRes.Sources, wantRespSources)
 	}
 }
+
+func TestGrokWebResponsesSearch(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+		}
+		input, _ := body["input"].(string)
+		if r.URL.Path != "/responses" || body["tools"] != nil || body["search"] != nil || body["stream"] != false || !strings.Contains(input, "search X directly") || !strings.HasSuffix(input, "X 热点") {
+			t.Errorf("unexpected request %s %+v", r.URL.Path, body)
+		}
+		io.WriteString(w, `{"output":[
+ {"type":"x_search_call","action":{"sources":[{"url":"https://x.com/example/status/123","title":"Post"}]}},
+ {"type":"web_search_call","action":{"sources":[{"url":"https://x.com/example/status/123"},{"url":"https://example.org/news"}]}},
+ {"type":"message","content":[{"type":"output_text","text":"Answer"}]}]}`)
+	}))
+	defer srv.Close()
+	c := NewGrokClient(srv.URL, "test", "grok-chat-fast")
+	c.APIType = "responses"
+	c.SendSearchFlag = false
+	res, err := c.Search(context.Background(), "X 热点")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Content != "Answer" || res.StructuredSourcesCount != 2 || res.Sources[0].Title != "Post" || res.SourceURLs[0] != "https://x.com/example/status/123" {
+		t.Fatalf("unexpected result %+v", res)
+	}
+}

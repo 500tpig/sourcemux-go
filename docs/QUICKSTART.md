@@ -113,6 +113,23 @@ sourcemux --config ~/.config/sourcemux/sourcemux.json plan "Evaluate current Go 
 sourcemux --config ~/.config/sourcemux/sourcemux.json research "Evaluate the current status of Go modules" --depth standard --profile auto --json
 ```
 
+CLI and MCP searches share one deadline across Grok endpoints. If a retry
+would take at least the remaining budget at the last observed latency plus
+backoff, the pool moves to the next endpoint in the selected profile.
+The last endpoint keeps its normal retry policy. This does not shorten an
+in-flight request.
+
+For Grok diagnostics, inspect `route_decision[].sub_attempt_details` in
+`search --json` or `_meta.route_trace.route_decision[].sub_attempt_details`
+in MCP `web_search` with `include_trace=true`, including failed searches.
+For `grok-pool`, `sub_attempts` counts HTTP attempts across endpoints.
+Each entry records the endpoint name, attempt number within that endpoint,
+status, HTTP code when available, latency through response headers, remaining
+deadline budget in milliseconds before backoff (if bounded), and retry reason
+when a retry is scheduled. An HTTP success can still fail during body parsing.
+
+For Grok Web `grok-chat-fast`, set `apiType` to `responses` and `sendSearchFlag` to `false`. Both CLI `search` and MCP `web_search` then request live search in the prompt without sending explicit tools. For X queries, ask for original posts and publication times. The model decides whether to search.
+
 Use `search --profile auto --platform Twitter` for freshness/community discovery, `docs-search`
 or direct `exa-search` for source-first docs/API discovery, and `fetch --profile auto` to
 verify key URLs before source-critical claims. `plan` is offline and
